@@ -103,6 +103,113 @@ static void* cariKelas(const char* ns, const char* nama) {
     return nullptr;
 }
 
+// ===== Speedometer: dibaca dari UIDial (speedometer bawaan game) =====
+static void (*asliDial)(void*, void*);
+static void *mText, *mGoTr, *mParent, *mChildOf, *mScale;
+static size_t oCar, oGear, oKph, oNeedle, oTurbo, oBan, oEngine, oRpm, oRpmMax, oBoost, oPunya, oNeedle2;
+static float dial[5];          // kmh, gigi, rpm 0..1, turbo, ban 0..1
+static void* mFill;
+static size_t oHp;
+static double dialAktif = 0;
+
+static void* isi(void* obj, size_t off) { return obj ? *(void**)((char*)obj + off) : nullptr; }
+
+static void sembunyi(void* tr) {
+    if (!tr) return;
+    V3 nol = {0, 0, 0};
+    void* arg[1] = {&nol};
+    void* err = nullptr;
+    il2cpp_runtime_invoke(mScale, tr, arg, &err);
+}
+
+static void* teks(void* komponen) {
+    return komponen ? call(mText, komponen) : nullptr;
+}
+
+// String il2cpp: panjang setelah header objek, lalu karakter UTF-16
+static int panjang(void* s) { return s ? *(int*)((char*)s + 2 * sizeof(void*)) : 0; }
+static const uint16_t* huruf(void* s) { return (const uint16_t*)((char*)s + 2 * sizeof(void*) + 4); }
+
+static void updateDial(void* self, void* method) {
+    asliDial(self, method);
+    void* engine = isi(isi(self, oCar), oEngine);
+    void* kph = isi(self, oKph);
+    void* gigi = isi(self, oGear);
+    if (!engine || !kph || !gigi) return;
+
+    float v = 0;
+    void* s = teks(kph);
+    for (int i = 0; i < panjang(s); i++)
+        if (huruf(s)[i] >= '0' && huruf(s)[i] <= '9') v = v * 10 + (huruf(s)[i] - '0');
+    void* g = teks(gigi);
+    float kode = panjang(g) ? huruf(g)[0] : 'N';
+
+    float rpm = *(float*)((char*)engine + oRpm);
+    float maks = *(float*)((char*)engine + oRpmMax);
+
+    pthread_mutex_lock(&kunci);
+    dial[0] = v;
+    dial[1] = kode;
+    dial[2] = maks > 0 ? rpm / maks : 0;
+    dial[3] = *(bool*)((char*)self + oPunya) ? *(float*)((char*)engine + oBoost) : -1;  // -1 = tanpa turbo
+    void* hp = isi(self, oHp);
+    void* isiBan = hp ? call(mFill, hp) : nullptr;
+    dial[4] = isiBan ? *(float*)il2cpp_object_unbox(isiBan) : -1;
+    dialAktif = now();
+    pthread_mutex_unlock(&kunci);
+
+    // Sembunyikan speedometer dan meter ban bawaan
+    void* jarum = isi(self, oNeedle);
+    void* trJarum = jarum ? call(mGoTr, jarum) : nullptr;
+    void* induk = trJarum ? call(mParent, trJarum) : nullptr;
+    void* ban = isi(self, oBan);
+    void* trBan = ban ? call(mTransform, ban) : nullptr;
+    if (induk && trBan) {
+        void* arg[1] = {induk};
+        void* err = nullptr;
+        void* r = il2cpp_runtime_invoke(mChildOf, trBan, arg, &err);
+        if (!err && r && !*(bool*)il2cpp_object_unbox(r)) sembunyi(induk);
+    }
+    sembunyi(trJarum);
+    void* jarum2 = isi(self, oNeedle2);
+    if (jarum2) sembunyi(call(mGoTr, jarum2));
+    sembunyi(call(mTransform, kph));
+    sembunyi(call(mTransform, gigi));
+    sembunyi(isi(self, oTurbo));
+    sembunyi(trBan);
+    if (hp) sembunyi(call(mTransform, hp));
+}
+
+static bool posisi(void* kelas, const char* nama, size_t* off) {
+    void* f = kelas ? il2cpp_class_get_field_from_name(kelas, nama) : nullptr;
+    if (f) *off = il2cpp_field_get_offset(f);
+    return f != nullptr;
+}
+
+static void pasangDial(void* car, void* comp, void* trans) {
+    void* ui = cariKelas("", "UIDial");
+    void* mesin = cariKelas("", "EngineV2");
+    void* go = cariKelas("UnityEngine", "GameObject");
+    void* txt = cariKelas("UnityEngine.UI", "Text");
+    if (!ui || !mesin || !go || !txt) return;
+    mText = il2cpp_class_get_method_from_name(txt, "get_text", 0);
+    mGoTr = il2cpp_class_get_method_from_name(go, "get_transform", 0);
+    mParent = il2cpp_class_get_method_from_name(trans, "get_parent", 0);
+    mChildOf = il2cpp_class_get_method_from_name(trans, "IsChildOf", 1);
+    mScale = il2cpp_class_get_method_from_name(trans, "set_localScale", 1);
+    void* gambar = cariKelas("UnityEngine.UI", "Image");
+    if (!gambar) return;
+    mFill = il2cpp_class_get_method_from_name(gambar, "get_fillAmount", 0);
+    if (!mFill || !mText || !mGoTr || !mParent || !mChildOf || !mScale) return;
+    if (posisi(ui, "car", &oCar) && posisi(ui, "gearNumberText", &oGear) &&
+        posisi(ui, "kphText", &oKph) && posisi(ui, "rpmNeedle", &oNeedle) && posisi(ui, "rpmNeedle2", &oNeedle2) &&
+        posisi(ui, "turboPane", &oTurbo) && posisi(ui, "tireBG", &oBan) && posisi(ui, "tireHp", &oHp) && posisi(ui, "hasTurbo", &oPunya) &&
+        posisi(car, "<engine>k__BackingField", &oEngine) && posisi(mesin, "rpm", &oRpm) &&
+        posisi(mesin, "<rpmMax>k__BackingField", &oRpmMax) &&
+        posisi(mesin, "<turbo>k__BackingField", &oBoost))
+        kait(ui, (void*)updateDial, &asliDial);
+}
+
 static void* mulai(void*) {
     void* lib;
     while (!(lib = dlopen("libil2cpp.so", RTLD_NOLOAD | RTLD_NOW))) sleep(1);
@@ -133,6 +240,7 @@ static void* mulai(void*) {
     fGhost = il2cpp_field_get_offset(c);
     asli = (void (*)(void*, void*))*(void**)up;
     *(void**)up = (void*)update;
+    pasangDial(car, comp, trans);
     status = 1;
     return nullptr;
 }
@@ -166,6 +274,19 @@ Java_radar_Radar_ambil(JNIEnv* env, jclass, jfloatArray keluar) {
     }
     pthread_mutex_unlock(&kunci);
     env->SetFloatArrayRegion(keluar, 0, 100, d);
+}
+
+// Isi: [tampil, kmh, gigi, rpm, turbo]
+extern "C" JNIEXPORT void JNICALL
+Java_radar_Radar_speedo(JNIEnv* env, jclass, jfloatArray keluar) {
+    float d[6] = {0};
+    pthread_mutex_lock(&kunci);
+    if (now() - dialAktif < 0.3) {
+        d[0] = 1;
+        for (int i = 0; i < 5; i++) d[i + 1] = dial[i];
+    }
+    pthread_mutex_unlock(&kunci);
+    env->SetFloatArrayRegion(keluar, 0, 6, d);
 }
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) {
