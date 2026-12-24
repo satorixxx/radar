@@ -11,6 +11,7 @@ struct V3 { float x, y, z; };
 struct Car { void* ptr; V3 pos, dir; double seen; bool pemain; };
 static Car cars[32];
 static pthread_mutex_t kunci = PTHREAD_MUTEX_INITIALIZER;
+static double online = 0;  // waktu terakhir room online berjalan
 static int status = 0;  // 0 menunggu, 1 terpasang, -1 gagal
 
 #define API(ret, name, ...) static ret (*name)(__VA_ARGS__);
@@ -26,7 +27,7 @@ API(void*, il2cpp_runtime_invoke, void*, void*, void**, void**)
 API(void*, il2cpp_object_unbox, void*)
 
 static void (*asli)(void*, void*);
-static void *mTransform, *mPosition;
+static void *mTransform, *mPosition, *mForward;
 static size_t fHero, fGhost;
 
 static double now() {
@@ -59,22 +60,37 @@ static void update(void* self, void* method) {
     V3 pos = *(V3*)il2cpp_object_unbox(boxed);
     char* obj = (char*)self;
 
+    void* hadap = call(mForward, tr);
+    if (!hadap) return;
+    V3 maju = *(V3*)il2cpp_object_unbox(hadap);
+    float pjg = sqrtf(maju.x * maju.x + maju.z * maju.z);
+    if (pjg < 0.1f) return;
+
     pthread_mutex_lock(&kunci);
     double t = now();
     Car* c = slot(self, t);
     if (c) {
-        if (c->seen > 0) {
-            float dx = pos.x - c->pos.x, dz = pos.z - c->pos.z;
-            float len = sqrtf(dx * dx + dz * dz);
-            if (len > 0.02f) c->dir = {dx / len, 0, dz / len};
-        } else {
-            c->dir = {0, 0, 1};
-        }
+        c->dir = {maju.x / pjg, 0, maju.z / pjg};  // arah hadap mobil
         c->pos = pos;
         c->seen = t;
         c->pemain = *(void**)(obj + fHero) && !*(bool*)(obj + fGhost);
     }
     pthread_mutex_unlock(&kunci);
+}
+
+// Dipanggil hanya saat room online (FreeRunOnline / BattleRaceOnline)
+static void (*asliFree)(void*, void*);
+static void (*asliBattle)(void*, void*);
+static void freeRun(void* self, void* m) { online = now(); asliFree(self, m); }
+static void battle(void* self, void* m) { online = now(); asliBattle(self, m); }
+
+static bool kait(void* kelas, void* baru, void (**lama)(void*, void*)) {
+    if (!kelas) return false;
+    void* up = il2cpp_class_get_method_from_name(kelas, "Update", 0);
+    if (!up) return false;
+    *lama = (void (*)(void*, void*))*(void**)up;
+    *(void**)up = baru;
+    return true;
 }
 
 static void* cariKelas(const char* ns, const char* nama) {
@@ -106,10 +122,13 @@ static void* mulai(void*) {
 
     mTransform = il2cpp_class_get_method_from_name(comp, "get_transform", 0);
     mPosition = il2cpp_class_get_method_from_name(trans, "get_position", 0);
+    mForward = il2cpp_class_get_method_from_name(trans, "get_forward", 0);
+    bool a = kait(cariKelas("", "FreeRunOnline"), (void*)freeRun, &asliFree);
+    bool d = kait(cariKelas("", "BattleRaceOnline"), (void*)battle, &asliBattle);
     void* up = il2cpp_class_get_method_from_name(car, "Update", 0);
     void* b = il2cpp_class_get_field_from_name(car, "hero_movement");
     void* c = il2cpp_class_get_field_from_name(car, "<isGhost>k__BackingField");
-    if (!mTransform || !mPosition || !up || !b || !c) { status = -1; return nullptr; }
+    if (!mTransform || !mPosition || !mForward || !a || !d || !up || !b || !c) { status = -1; return nullptr; }
     fHero = il2cpp_field_get_offset(b);
     fGhost = il2cpp_field_get_offset(c);
     asli = (void (*)(void*, void*))*(void**)up;
@@ -121,7 +140,7 @@ static void* mulai(void*) {
 // Isi: [status, jumlahMobil, adaPemain, jumlahTitik, kanan1, depan1, ...]
 extern "C" JNIEXPORT void JNICALL
 Java_radar_Radar_ambil(JNIEnv* env, jclass, jfloatArray keluar) {
-    float d[68] = {0};
+    float d[100] = {0};
     d[0] = status;
     pthread_mutex_lock(&kunci);
     double t = now();
@@ -131,20 +150,22 @@ Java_radar_Radar_ambil(JNIEnv* env, jclass, jfloatArray keluar) {
         d[1]++;
         if (c.pemain && !saya) saya = &c;
     }
-    if (saya) {
+    if (saya && t - online < 0.5) {
         d[2] = 1;
         int n = 0;
         for (Car& o : cars) {
             if (&o == saya || !o.ptr || t - o.seen > 0.3) continue;
             float dx = o.pos.x - saya->pos.x, dz = o.pos.z - saya->pos.z;
-            d[4 + n * 2] = dx * saya->dir.z - dz * saya->dir.x;  // kanan
-            d[5 + n * 2] = dx * saya->dir.x + dz * saya->dir.z;  // depan
+            d[4 + n * 3] = dx * saya->dir.z - dz * saya->dir.x;  // kanan
+            d[5 + n * 3] = dx * saya->dir.x + dz * saya->dir.z;  // depan
+            d[6 + n * 3] = atan2f(o.dir.x * saya->dir.z - o.dir.z * saya->dir.x,
+                                  o.dir.x * saya->dir.x + o.dir.z * saya->dir.z) * 57.2958f;
             n++;
         }
         d[3] = n;
     }
     pthread_mutex_unlock(&kunci);
-    env->SetFloatArrayRegion(keluar, 0, 68, d);
+    env->SetFloatArrayRegion(keluar, 0, 100, d);
 }
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) {
