@@ -6,8 +6,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          mkdir out kelas
-          $ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++ -shared -fPIC -O2 -static-libstdc++ -Wl,-z,max-page-size=16384 radar.cpp -o out/libradar.so
+          mkdir -p out/arm64-v8a out/armeabi-v7a kelas
+          BIN=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+          FLAG="-shared -fPIC -O2 -static-libstdc++ -Wl,-z,max-page-size=16384"
+          $BIN/aarch64-linux-android24-clang++ $FLAG radar.cpp -o out/arm64-v8a/libradar.so
+          $BIN/armv7a-linux-androideabi24-clang++ $FLAG radar.cpp -o out/armeabi-v7a/libradar.so
           JAR=$(ls -d $ANDROID_HOME/platforms/android-*/android.jar | sort -V | tail -1)
           D8=$(ls $ANDROID_HOME/build-tools/*/d8 | sort -V | tail -1)
           javac --release 8 -cp $JAR -d kelas Radar.java
