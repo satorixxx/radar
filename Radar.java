@@ -9,7 +9,7 @@ import android.view.View;
 import android.view.ViewGroup;
 
 public class Radar extends View {
-    static final float JANGKAUAN = 80f;  // meter dari tengah ke tepi radar
+    static final float JANGKAUAN = 100f;  // meter dari tengah ke tepi radar
 
     static native void ambil(float[] data);
 
@@ -51,11 +51,7 @@ public class Radar extends View {
         postInvalidateDelayed(33);
         ambil(data);
         int jml = (int) data[3];
-        boolean ada = false;
-        for (int i = 0; i < jml; i++) {
-            if (Math.hypot(data[4 + i * 3], data[5 + i * 3]) <= JANGKAUAN) ada = true;
-        }
-        if (!ada) return;  // sembunyikan kalau tidak ada mobil dalam jangkauan
+        if (data[2] != 1) return;  // hanya tampil di room online
 
         float dp = getResources().getDisplayMetrics().density;
         float r = 55 * dp;
@@ -71,11 +67,11 @@ public class Radar extends View {
         k.drawCircle(x, y, r, cat);
         k.drawCircle(x, y, r / 2, cat);
 
-        panah(k, x, y, 0, 7 * dp, 0xFFFFFFFF);  // mobil kita
+        panah(k, x, y, 0, 5 * dp, 0xFFFFFFFF);  // mobil kita
         for (int i = 0; i < jml; i++) {
             float kanan = data[4 + i * 3] / JANGKAUAN, depan = data[5 + i * 3] / JANGKAUAN;
             if (Math.hypot(kanan, depan) > 1) continue;
-            panah(k, x + kanan * r * 0.92f, y - depan * r * 0.92f, data[6 + i * 3], 6 * dp, 0xFFFF4540);
+            panah(k, x + kanan * r * 0.92f, y - depan * r * 0.92f, data[6 + i * 3], 4.5f * dp, 0xFFFF4540);
         }
     }
 }
